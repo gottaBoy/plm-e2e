@@ -112,6 +112,12 @@ test('native pagination requires totals and rejects empty HTTP 200, hidden pages
     headers: { 'x-total': '0' } }), '/genuine-empty'), []);
 });
 
+test('refusal snapshots use the declared read-only recent projection', () => {
+  const spec = fs.readFileSync(new URL('../tests/current-person-select.spec.ts', import.meta.url), 'utf8');
+  assert.match(spec, /snapshotEffects[\s\S]*?\/recents\/fetch_recent_access/);
+  assert.doesNotMatch(spec, /snapshotEffects[\s\S]*?\/recents\/fetch_default/);
+});
+
 test('notification cleanup binds native receiver, source event, full idea name, source links and creation window', () => {
   const identity = { srfuserid: 'native-objectadmin', srfpersonid: 'native-person',
     srfdcsystemid: 'native-system' };
@@ -156,6 +162,7 @@ test('the native runner has four isolated language/viewport projects and no serv
   const testProcess = { env: { PLM_CURRENT_PERSON_SELECT_ARTIFACT_DIR: undefined } };
   const localRequire = name => name === '@playwright/test' ? { defineConfig: value => value }
     : name === 'node:fs' ? { lstatSync: () => ({ isDirectory: () => true, isSymbolicLink: () => false }),
+      existsSync: () => false, readdirSync: () => [],
       mkdirSync: (directory, options) => directories.push({ directory, options }) } : require(name);
   vm.runInNewContext(compiled, { exports, module: { exports }, require: localRequire, process: testProcess,
     __dirname: path.dirname(configFile.pathname) });
@@ -171,7 +178,7 @@ test('the native runner has four isolated language/viewport projects and no serv
   assert.equal(config.projects.filter(project => project.use.isMobile && project.use.hasTouch).length, 2);
   assert.equal(directories.length, 1);
   assert.equal(directories[0].options.mode, 0o700);
-  assert.equal(directories[0].options.recursive, undefined);
+  assert.equal(directories[0].options.recursive, true);
 });
 
 test('native spec compiles without invoking a browser and never injects a controller, forced click or success response', () => {

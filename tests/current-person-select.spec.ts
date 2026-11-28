@@ -194,7 +194,10 @@ test('native person selector persists a real member, recovers an exact request f
       assert.ok(versions.every((row: any) => row.owner_id === scope.ideaId));
       const actors = [];
       for (const role of roles) {
-        const recent = await pagePersonSelectRows(requests.get(role)!, '/recents/fetch_default',
+        // The default recent dataset records the caller's access while reading.
+        // Use the declared read-only projection for side-effect snapshots so a
+        // refusal check does not mutate the very state it measures.
+        const recent = await pagePersonSelectRows(requests.get(role)!, '/recents/fetch_recent_access',
           { n_owner_id_eq: scope.ideaId });
         assert.ok(recent.every((row: any) => row.owner_id === scope.ideaId));
         actors.push({ role, recent: personSelectSnapshot(recent),
