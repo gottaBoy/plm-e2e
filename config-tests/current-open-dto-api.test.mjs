@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import {
-  openDtoApiFacts, validateOpenDtoOwnedIdea, validateOpenDtoOwnedTheme,
+  openDtoApiFacts, openDtoReconcileRequest, validateOpenDtoOwnedIdea, validateOpenDtoOwnedTheme,
 } from '../tests/current-open-dto-api-contract.mjs';
 
 const workspace = path.resolve(import.meta.dirname, '../..');
@@ -85,4 +85,20 @@ test('independent native DTO scenario keeps exact finally cleanup and has no run
   const config = fs.readFileSync(path.join(workspace, 'plm-e2e/playwright.current-open-dto-api.config.ts'), 'utf8');
   assert.ok(config.includes('workers: 1, retries: 0'));
   assert.ok(config.includes('current-open-dto-api'));
+});
+
+test('failed-run reconciliation cannot create, update, delete or read any unrelated key', () => {
+  for (const suffix of ['/view_theme_settings/own-theme', '/extension/app_view_themes/own-theme']) {
+    assert.equal(openDtoReconcileRequest('GET', suffix, 'own-theme'), true);
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      assert.equal(openDtoReconcileRequest(method, suffix, 'own-theme'), false);
+    }
+  }
+  assert.equal(openDtoReconcileRequest('POST', '/view_theme_settings/fetch_cur_user_all', 'own-theme'), true);
+  for (const [method, suffix] of [
+    ['GET', '/view_theme_settings/foreign'], ['GET', '/extension/app_view_themes/foreign'],
+    ['POST', '/view_theme_settings'], ['DELETE', '/view_theme_settings/own-theme'],
+    ['POST', '/view_theme_settings/save'], ['GET', '/view_theme_settings/own-theme/anything'],
+  ]) assert.equal(openDtoReconcileRequest(method, suffix, 'own-theme'), false);
+  assert.throws(() => openDtoReconcileRequest('GET', '/view_theme_settings/own-theme', '../foreign'));
 });

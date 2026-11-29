@@ -92,3 +92,10 @@ export function validateOpenDtoOwnedTheme(row, scope) {
   assert.ok(scope.actorIds.includes(row.create_man), 'The personal theme must have this authenticated creator');
   return row;
 }
+
+export function openDtoReconcileRequest(method, suffix, themeId) {
+  assert.match(themeId, safeId);
+  return method === 'GET' && [
+    `/view_theme_settings/${themeId}`, `/extension/app_view_themes/${themeId}`,
+  ].includes(suffix) || method === 'POST' && suffix === '/view_theme_settings/fetch_cur_user_all';
+}

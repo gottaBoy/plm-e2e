@@ -7,7 +7,7 @@ if (!artifactDir || !path.isAbsolute(artifactDir)) {
 }
 export default defineConfig({
   testDir: './tests',
-  testMatch: /current-open-dto-api\.spec\.ts$/,
+  testMatch: /current-open-dto-api(?:-reconcile)?\.spec\.ts$/,
   fullyParallel: false, workers: 1, retries: 0, maxFailures: 1, timeout: 180_000,
   expect: { timeout: 15_000 },
   outputDir: path.join(artifactDir, 'test-results'),
