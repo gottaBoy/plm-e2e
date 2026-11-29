@@ -14,19 +14,11 @@ import {
   cleanupDocumentationNotifications, documentationNotificationSnapshot, documentationStableValue,
   pageDocumentationNotifications, validateDocumentationNotificationTemplates,
 } from './current-api-documentation-notifications.mjs';
+import {
+  assertDocumentationInputsUnchanged, loadDocumentationReleaseSet,
+} from './current-api-documentation-release-contract.mjs';
 
 const workspace = path.resolve(__dirname, '../..');
-const releaseReceipt = '.artifacts/api-documentation-install-apply-20261126-r2/report.private.json';
-const releaseSha256 = 'c28496aa9141edaafa5db09281afeefd1ee0016890f99da2b72fdd8f0042d314';
-const appliedRuntimeFiles = new Map([
-  ['extras/js/@ibiz-template/runtime/lifecycle-529c247dced450f2/index.system.min.js',
-    '529c247dced450f20772ca70ac7320ab4201c999af4eb85c40da9f873258c009'],
-  ['extras/json/system-import-lifecycle-529c247dced450f2.json',
-    '8bf8a86e1adf6c1292328c767f6224e2706542487eb350c79819e1452cfa4a33'],
-  ['index.html', 'abe4897ef1e4082b6b118c330492823f1bad4efc71982562431b12ce84cb6f04'],
-]);
-const developmentLayoutRelative = 'static/css/plm-development-layout-a7960806acae7bae.css';
-const developmentLayoutSha256 = 'a7960806acae7bae3355fdbe105210e9a742156370482d44daab9c395f5bc402';
 
 async function nativeApiFrame(page: Page): Promise<Frame> {
   const iframe = page.locator('.ibiz-view--ps_core_prd_func_api_show_html_view iframe');
@@ -42,6 +34,13 @@ async function nativeApiFrame(page: Page): Promise<Frame> {
 
 test('normal Development API Reference embeds the published host and documented owned API preserves refusal and cleanup',
   async ({ browser }, testInfo) => {
+    const releaseSet = loadDocumentationReleaseSet(process.env.PLM_CURRENT_API_DOCUMENTATION_INPUTS,
+      process.env.PLM_CURRENT_API_DOCUMENTATION_INPUTS_SHA256);
+    const appliedRuntimeFiles = new Map<string, string>(releaseSet.rootFix.candidate.files.map(
+      (row: any) => [row.path, row.sha256],
+    ));
+    const developmentLayoutRelative = releaseSet.css.path;
+    const developmentLayoutSha256 = releaseSet.css.sha256;
     const credentials = loadProductCredentials();
     const language = testInfo.project.use.locale === 'en-US' ? 'en' : 'zh-CN';
     const english = language === 'en';
@@ -51,6 +50,11 @@ test('normal Development API Reference embeds the published host and documented 
     const editedName = `${name} e\u0301`;
     const description = `${marker}\n中文🙂 e\u0301 ' " \\`;
     const evidence: any = createProductEvidence(testInfo, marker, credentials);
+    const servingContainer = evidence.runtimeBefore.find((row: any) => row.name === 'plmweb');
+    expect(servingContainer?.containerId).toBe(releaseSet.runtime.id);
+    expect(servingContainer?.imageId).toBe(releaseSet.runtime.image);
+    expect(servingContainer?.startedAt).toBe(releaseSet.runtime.startedAt);
+    expect(servingContainer?.restartCount).toBe(releaseSet.runtime.restartCount);
     evidence.contract = 'current-native-api-documentation-v1';
     evidence.fullB03Acceptance = false;
     evidence.fullL03Acceptance = false;
@@ -67,6 +71,8 @@ test('normal Development API Reference embeds the published host and documented 
       'plm-e2e/tests/helpers.ts',
       'plm-e2e/tests/current-api-documentation-notifications.mjs',
       'plm-e2e/config-tests/current-api-documentation-notifications.test.mjs',
+      'plm-e2e/tests/current-api-documentation-release-contract.mjs',
+      'plm-e2e/config-tests/current-api-documentation-release-contract.test.mjs',
       'ibiz-app-hub/packages/runtime/src/controller/common/base.controller.ts',
       'ibiz-app-hub/packages/runtime/src/controller/common/control/control.controller.ts',
       'ibiz-app-hub/packages/runtime/src/service/service/auth/v7-auth.service.ts',
@@ -82,60 +88,18 @@ test('normal Development API Reference embeds the published host and documented 
       fs.writeFileSync(target, bytes, { flag: 'wx', mode: 0o600 });
       return { path: relative, sha256: digest(bytes), snapshot: target };
     });
-    const receiptBytes = fs.readFileSync(path.join(workspace, releaseReceipt));
-    expect(digest(receiptBytes)).toBe(releaseSha256);
-    const receipt = JSON.parse(receiptBytes.toString('utf8'));
-    expect(receipt.status).toBe('APPLIED-STATIC-DOCUMENTATION-NATIVE-ACCEPTANCE-PENDING');
-    expect(receipt.parentAcceptance).toBe(false);
-    evidence.documentationRelease = { path: releaseReceipt, sha256: releaseSha256, status: receipt.status };
-    const runtimeReceiptPath = process.env.PLM_CURRENT_API_DOCUMENTATION_RUNTIME_APPLY;
-    const runtimeReceiptSha256 = process.env.PLM_CURRENT_API_DOCUMENTATION_RUNTIME_APPLY_SHA256;
-    assert.ok(runtimeReceiptPath && path.isAbsolute(runtimeReceiptPath));
-    assert.match(runtimeReceiptSha256 ?? '', /^[a-f0-9]{64}$/);
-    const runtimeReceiptInfo = fs.lstatSync(runtimeReceiptPath);
-    assert.ok(runtimeReceiptInfo.isFile() && !runtimeReceiptInfo.isSymbolicLink() &&
-      runtimeReceiptInfo.uid === process.geteuid() && (runtimeReceiptInfo.mode & 0o077) === 0);
-    const runtimeReceiptBytes = fs.readFileSync(runtimeReceiptPath);
-    expect(digest(runtimeReceiptBytes)).toBe(runtimeReceiptSha256);
-    const runtimeReceipt = JSON.parse(runtimeReceiptBytes.toString('utf8'));
-    expect(runtimeReceipt.contract).toBe('plm-language-runtime-apply-v1');
-    expect(runtimeReceipt.status).toBe('APPLIED-STATIC-BUSINESS-ACCEPTANCE-PENDING');
-    expect(runtimeReceipt.manifestSha256).toBe('ea1830df11093c23758b86519a3e959c979742ecd527a4e70fd0641a38e343e8');
-    expect(runtimeReceipt.planSha256).toBe('bba2004ded34376f5afb279c7246f6c6abbdbd90258e62886b9b63d202fd7fd5');
-    expect(runtimeReceipt.epoch).toBe('da4f24ac-6670-42e9-a2ef-261dcebfe468');
-    expect(runtimeReceipt.mutations).toHaveLength(6);
-    for (const scope of ['host', 'container']) {
-      const rows = runtimeReceipt.mutations.filter((row: any) => row.scope === scope);
-      expect(new Set(rows.map((row: any) => row.path)).size).toBe(3);
-      for (const [relative, sha256] of appliedRuntimeFiles) {
-        const matching = rows.filter((row: any) => row.path === relative);
-        expect(matching).toHaveLength(1);
-        expect(matching[0].sha256).toBe(sha256);
-      }
-    }
-    evidence.runtimeRelease = { path: runtimeReceiptPath, sha256: runtimeReceiptSha256,
-      manifestSha256: runtimeReceipt.manifestSha256, epoch: runtimeReceipt.epoch,
-      status: runtimeReceipt.status, sourcesChangedFromServingPredecessor: 3 };
-    const developmentReceiptPath = process.env.PLM_CURRENT_API_DOCUMENTATION_DEVELOPMENT_LAYOUT_APPLY;
-    const developmentReceiptSha256 =
-      process.env.PLM_CURRENT_API_DOCUMENTATION_DEVELOPMENT_LAYOUT_APPLY_SHA256;
-    assert.ok(developmentReceiptPath && path.isAbsolute(developmentReceiptPath));
-    assert.match(developmentReceiptSha256 ?? '', /^[a-f0-9]{64}$/);
-    const developmentReceiptBytes = fs.readFileSync(developmentReceiptPath);
-    expect(digest(developmentReceiptBytes)).toBe(developmentReceiptSha256);
-    const developmentReceipt = JSON.parse(developmentReceiptBytes.toString('utf8'));
-    expect(developmentReceipt.contract).toBe('plm-language-runtime-apply-v1');
-    expect(developmentReceipt.status).toBe('APPLIED-STATIC-BUSINESS-ACCEPTANCE-PENDING');
-    expect(developmentReceipt.manifestSha256)
-      .toBe('ca764ce33b76fe5c39741fdf13089d22299d435c08a4b870cc30a2f0cd9cb24d');
-    expect(developmentReceipt.planSha256)
-      .toBe('893b4675935a9d95048833242460b20104552cbd954f7a27ef24ac11af06eb1b');
-    expect(developmentReceipt.mutations).toHaveLength(4);
+    evidence.releaseInputs = { bindings: releaseSet.bindings, sourceBindings: releaseSet.sourceBindings,
+      committedInputsDifferFromWorkingTree: releaseSet.committedInputsDifferFromWorkingTree,
+      currentWorkingTreeSubstitutionClaimed: false };
+    evidence.documentationRelease = { ...releaseSet.input.documents.apply,
+      status: releaseSet.documents.apply.status, epoch: releaseSet.documents.apply.epoch };
+    evidence.runtimeRelease = { ...releaseSet.input.rootFix.apply,
+      candidateSha256: releaseSet.rootFix.apply.candidateSha256, epoch: releaseSet.rootFix.apply.epoch,
+      status: releaseSet.rootFix.apply.status, sourcesChangedFromServingPredecessor: 3 };
     evidence.developmentLayoutRelease = {
-      path: developmentReceiptPath, sha256: developmentReceiptSha256,
-      manifestSha256: developmentReceipt.manifestSha256,
+      ...releaseSet.input.layout.apply, manifestSha256: releaseSet.layout.apply.manifestSha256,
       cssPath: developmentLayoutRelative, cssSha256: developmentLayoutSha256,
-      status: developmentReceipt.status,
+      status: releaseSet.layout.apply.status,
     };
     journal('prepared-native-documentation-run');
     let session: ProductSession | undefined;
@@ -150,6 +114,26 @@ test('normal Development API Reference embeds the published host and documented 
     const observedNames = new Set<string>();
     const memberRemovals: { memberId: string; productId: string; status: number; method: 'DELETE'; path: string }[] = [];
     const deletedNotificationIds = new Set<string>();
+    const documentationIndexes: Record<string, any> = {};
+    const assertServedRelease = async (stage: string) => {
+      assert.ok(session);
+      const rows = [];
+      evidence.stages[stage] = { status: 'VERIFYING', observedServedFiles: rows,
+        exactApprovedInputs: true, browserLoadedClaimedForExplicitReadbacks: false };
+      for (const file of releaseSet.servedFiles) {
+        const response = await session.context.request.get(`${productEntry}${file.path}`, { timeout: 15_000 });
+        const bytes = await response.body();
+        const row = { path: file.path, status: response.status(), bytes: bytes.length, sha256: digest(bytes) };
+        rows.push(row);
+        expect(row.status, `Published release file unavailable: ${file.path}`).toBe(200);
+        expect(row.sha256, `Published release file drift: ${file.path}`).toBe(file.sha256);
+        expect(row.bytes).toBe(file.bytes);
+        const search = file.path.match(/^doc\/api-reference\/(en|zh-CN)\/search\.json$/);
+        if (search) documentationIndexes[search[1]] = JSON.parse(bytes.toString('utf8'));
+      }
+      evidence.stages[stage].status = 'PASS';
+      journal(stage);
+    };
     const templates = validateDocumentationNotificationTemplates(
       JSON.parse(fs.readFileSync(path.join(workspace, 'plm/model/PSSYSTEM.json'), 'utf8')),
     );
@@ -216,13 +200,17 @@ test('normal Development API Reference embeds the published host and documented 
     try {
       session = await loginProductSession(browser, credentials, evidence, language, testInfo);
       await assertRawGate('normal-login');
-      const runtimeRelative = [...appliedRuntimeFiles.keys()][0];
-      const loaded = evidence.resourceBindings.filter((resource: any) =>
-        resource.path === `/ibizplm-plmweb/${runtimeRelative}`);
-      expect(loaded.length, 'Normal login must load the exact applied lifecycle runtime bytes').toBeGreaterThan(0);
-      expect(loaded.every((resource: any) => resource.sha256 === appliedRuntimeFiles.get(runtimeRelative))).toBe(true);
-      evidence.stages.loadedRuntimeBinding = { status: 'PASS', path: runtimeRelative,
-        sha256: appliedRuntimeFiles.get(runtimeRelative), observedBrowserResponses: loaded.length };
+      await assertServedRelease('served-release-before-native-flow');
+      for (const [runtimeRelative, runtimeSha256] of appliedRuntimeFiles) {
+        if (runtimeRelative.startsWith('static/js/model/')) continue;
+        const loaded = evidence.resourceBindings.filter((resource: any) =>
+          resource.path === `/ibizplm-plmweb/${runtimeRelative}`);
+        expect(loaded.length, 'Normal login must load the exact applied runtime bytes').toBeGreaterThan(0);
+        expect(loaded.every((resource: any) => resource.sha256 === runtimeSha256)).toBe(true);
+        evidence.stages.loadedRuntimeBindings ??= [];
+        evidence.stages.loadedRuntimeBindings.push({ status: 'PASS', path: runtimeRelative,
+          sha256: runtimeSha256, observedBrowserResponses: loaded.length });
+      }
       const developmentCssLoaded = evidence.resourceBindings.filter((resource: any) =>
         resource.path === `/ibizplm-plmweb/${developmentLayoutRelative}`);
       expect(developmentCssLoaded.length,
@@ -338,6 +326,43 @@ test('normal Development API Reference embeds the published host and documented 
       await expect(frame.locator('[data-aibiz-api-results] a').first()).toBeVisible();
       await frame.locator('[data-aibiz-api-results] a').first().click();
       await expect(frame.locator('.markdown-section').first()).toContainText(english ? 'Access Password' : '访问密码');
+      evidence.stages.nativeOpenDtoDocuments = [];
+      for (const code of ['idea_def_group_common_dto', 'view_theme_setting_usr1014979662dto']) {
+        if ((page.viewportSize()?.width ?? 1440) < 768 &&
+            !await frame.locator('body').evaluate(element => element.classList.contains('close'))) {
+          await frame.locator('.sidebar-toggle').click();
+        }
+        await expect(apiSearch).toBeEnabled();
+        await apiSearch.fill(code);
+        const dto = documentationIndexes[language].entries.find((entry: any) =>
+          entry.code === code && entry.path.includes('?id=dto-'));
+        assert.ok(dto, 'The exact applied document index must declare this open DTO entry');
+        const result = frame.locator(`[data-aibiz-api-results] a[href="${dto.path}"]`);
+        await expect(result).toBeVisible();
+        const href = await result.getAttribute('href');
+        expect(href).toContain(`/api-reference/${language}/`);
+        await result.click();
+        const anchor = dto.path.split('?id=')[1];
+        await expect(frame.locator(`[id="${anchor}"]`)).toBeVisible();
+        const section = await frame.evaluate((id: string) => {
+          const heading = document.getElementById(id)!;
+          const text = [], schemas = [];
+          for (let node = heading.nextElementSibling; node && !/^H[1-3]$/.test(node.tagName);
+            node = node.nextElementSibling) {
+            text.push(node.textContent);
+            for (const code of node.querySelectorAll('code')) {
+              try { schemas.push(JSON.parse(code.textContent!)); } catch {}
+            }
+          }
+          return { text: text.join('\n'), schemas };
+        }, anchor);
+        expect(section.text).toContain(english ? 'Open Object Structure' : '开放对象结构');
+        expect(section.text).toContain('dto-fields-not-declared');
+        expect(section.text).toContain(english ? 'not runtime serialization acceptance' : '不是运行序列化验收');
+        expect(section.schemas).toContainEqual({ type: 'object', additionalProperties: true });
+        evidence.stages.nativeOpenDtoDocuments.push({ code, href, status: 'PASS',
+          runtimeSerializationClaimed: false });
+      }
       await assertRawGate('native-menu-iframe');
       evidence.stages.nativeMenuEmbedding = { status: 'PASS', parentUrl: page.url(),
         iframeUrl: frame.url(), normalMenuClick: true, normalTabClick: true };
@@ -529,8 +554,13 @@ test('normal Development API Reference embeds the published host and documented 
         }
       } else evidence.notificationCleanup = { status: creationIntent ? 'RETAINED-NO-VERIFIED-CLEANUP-SOURCE' : 'NO-WRITE-INTENT',
         nativeDeleteAttempted: false, sendAuditDeleted: false, recentRecordsDeleted: false };
-      if (session) await session.close();
+      if (session) {
+        try { await assertServedRelease('served-release-after-native-flow'); }
+        catch (error) { evidence.captureErrors.push(String(error)); primaryFailure ??= error; }
+        await session.close();
+      }
       try {
+        assertDocumentationInputsUnchanged(releaseSet);
         evidence.runtimeAfter = runtimeWitness();
         evidence.runtimeComparison = assertProductRuntimeUnchanged(evidence.runtimeBefore, evidence.runtimeAfter);
         evidence.executedProbeSources.forEach((source: any) => {

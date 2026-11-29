@@ -5,6 +5,10 @@ const artifactDir = process.env.PLM_CURRENT_API_DOCUMENTATION_ARTIFACT_DIR;
 if (!artifactDir || !path.isAbsolute(artifactDir)) {
   throw new Error('An absolute private API documentation artifact directory is required');
 }
+if (!path.isAbsolute(process.env.PLM_CURRENT_API_DOCUMENTATION_INPUTS ?? '') ||
+    !/^[a-f0-9]{64}$/.test(process.env.PLM_CURRENT_API_DOCUMENTATION_INPUTS_SHA256 ?? '')) {
+  throw new Error('An exact private documentation, three-asset and layout release input set is required');
+}
 
 export default defineConfig({
   testDir: './tests',
