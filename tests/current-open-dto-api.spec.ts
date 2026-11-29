@@ -268,9 +268,16 @@ test('native open DTO APIs use independent owned fixtures, preserve serializatio
         });
         await cleanupStage('ideaCleanup', async () => {
           if (ideaIntent) {
-            const rows = (await Promise.all(['normal', 'archived', 'deleted'].map(dataset =>
-              pagePersonSelectRows(request, `/products/${productId}/ideas/fetch_${dataset}`, { n_title_like: marker }))))
-              .flat().filter((row: any) => row.title === scope.title);
+            let rows: any[];
+            if (scope.ideaId) {
+              const preflight = await request('GET', `/products/${productId}/ideas/${scope.ideaId}`);
+              assert.equal(preflight.status, 200);
+              rows = [preflight.value];
+            } else {
+              rows = (await Promise.all(['normal', 'archived', 'deleted'].map(dataset =>
+                pagePersonSelectRows(request, `/products/${productId}/ideas/fetch_${dataset}`, { n_title_like: marker }))))
+                .flat().filter((row: any) => row.title === scope.title);
+            }
             const own = [...new Map(rows.map((row: any) => [row.id, row])).values()];
             assert.ok(own.length <= 1);
             for (const row of own) {
@@ -293,7 +300,16 @@ test('native open DTO APIs use independent owned fixtures, preserve serializatio
         });
         await cleanupStage('themeCleanup', async () => {
           if (themeIntent) {
-            const rows = (await themes()).filter((row: any) => row.name === scope.themeName);
+            let rows: any[];
+            if (scope.themeId) {
+              const preflight = await request('GET', `${facts.themeCollection}/${scope.themeId}`);
+              if (preflight.status === 200) rows = [preflight.value];
+              else {
+                rows = (await themes()).filter((row: any) => row.id === scope.themeId && row.name === scope.themeName);
+                assert.equal(rows.length, 1,
+                  'A failed after-Get branch still requires a fresh exact native collection ownership witness');
+              }
+            } else rows = (await themes()).filter((row: any) => row.name === scope.themeName);
             assert.ok(rows.length <= 1);
             for (const row of rows) {
               validateOpenDtoOwnedTheme(row, scope);
