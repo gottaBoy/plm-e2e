@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -12,9 +13,11 @@ import {
   documentationNotificationSnapshot, pageDocumentationNotifications,
 } from './current-api-documentation-notifications.mjs';
 import {
-  classifyPersonSelectFault, pagePersonSelectRows, personSelectEditorRequest,
-  personSelectIdeaProjection, personSelectPlugin, personSelectSnapshot, readPersonSelectPrivateJson,
+  assertPersonSelectStrictRuntimeLoaded, choosePersonSelectAssignee, classifyPersonSelectFault,
+  loadPersonSelectStrictRuntimeCandidate, pagePersonSelectRows, personSelectEditorRequest,
+  personSelectEffectSql, personSelectIdeaProjection, personSelectPlugin, personSelectSnapshot, readPersonSelectPrivateJson,
   samePersonSelectRequest, validatePersonSelectIdea, validatePersonSelectNotification,
+  validatePersonSelectNotificationTemplates,
 } from './current-person-select-contract.mjs';
 
 const workspace = path.resolve(__dirname, '../..');
@@ -150,6 +153,19 @@ test('native person selector persists a real member, recovers an exact request f
   async ({ browser }, testInfo) => {
     const { credentials, productId } = loadActors();
     const candidate = candidateInputs();
+    const strictManifestPath = process.env.PLM_CURRENT_PERSON_SELECT_RUNTIME_MANIFEST;
+    const strictManifestSha256 = process.env.PLM_CURRENT_PERSON_SELECT_RUNTIME_MANIFEST_SHA256;
+    let strictRuntimeCandidate: ReturnType<typeof loadPersonSelectStrictRuntimeCandidate> | undefined;
+    if (strictManifestPath !== undefined || strictManifestSha256 !== undefined) {
+      assert.ok(strictManifestPath && strictManifestSha256, 'Both strict runtime manifest path and SHA are required');
+      strictRuntimeCandidate = loadPersonSelectStrictRuntimeCandidate({
+        workspace, manifestPath: strictManifestPath, manifestSha256: strictManifestSha256,
+      });
+    }
+    const templates = validatePersonSelectNotificationTemplates(
+      JSON.parse(fs.readFileSync(path.join(workspace, 'plm/model/PSSYSTEM.json'), 'utf8')),
+      JSON.parse(fs.readFileSync(path.join(workspace,
+        'plm/model/PSMODULES/ProdMgmt/PSDATAENTITIES/idea/PSDEFLOGICS/assignee_onchange.json'), 'utf8')));
     const marker = `PS-${randomUUID()}`;
     const title = `${marker} 需求🙂 e\u0301 ' " \\`;
     const language = testInfo.project.use.locale === 'en-US' ? 'en' : 'zh-CN';
@@ -160,14 +176,25 @@ test('native person selector persists a real member, recovers an exact request f
       fullL02Acceptance: false, fullRoleMatrixAcceptance: false, realtimeAcceptance: false,
       candidateReportSha256: candidate.reportSha256, productId, marker, pickerGeometry: [],
       nativeMemberQueries: [], notificationSnapshots: [], refusalSnapshots: [], roleAccounts: {},
-      expectedInjectedNetworkErrors: [], expectedInjectedConsoleErrors: [], faults: [] });
-    const sourceFiles = [
+      expectedInjectedNetworkErrors: [], expectedInjectedConsoleErrors: [], faults: [], viewLogicDiagnostics: [] });
+    evidence.notificationTemplateSource = { sourceLoadedEquality: false,
+      mountedModelIsNotInMemoryTemplateProof: true, actualMessageOutputVerified: false };
+    evidence.strictRuntimeCandidate = strictRuntimeCandidate ? {
+      status: 'VERIFIED-SOURCE-AND-PAYLOAD-NOT-YET-BROWSER-LOADED',
+      manifestPath: strictRuntimeCandidate.manifestPath, manifestSha256: strictRuntimeCandidate.manifestSha256,
+      sourceFingerprint: strictRuntimeCandidate.sourceFingerprint,
+      boundSourceFiles: strictRuntimeCandidate.sources.length,
+      files: strictRuntimeCandidate.files,
+    } : { status: 'NOT_PROVIDED', loadedStrictErrorRuntimeVerified: false, lifecycleClaimedAccepted: false };
+    const sourceFiles = [...new Set([
       'plm-e2e/tests/current-person-select.spec.ts', 'plm-e2e/tests/current-person-select-contract.mjs',
       'plm-e2e/tests/current-owned-product-helper.ts', 'plm-e2e/playwright.current-person-select.config.ts',
       'plm/model/PSSYSTEM.json', 'plm/model/PSSYSAPPS/plmweb/PSAPPDEVIEWS/idea_main_view.json',
+      'plm/model/PSMODULES/ProdMgmt/PSDATAENTITIES/idea/PSDEFLOGICS/assignee_onchange.json',
       'plm-web/plugin-src/@ibiz-template-plm/person-select/src/personel-select.tsx',
       'plm-web/plugin-src/@ibiz-template-plm/person-select/src/personel-select-controller.ts',
-    ];
+      ...strictRuntimeCandidate?.sources.map(row => row.path) ?? [],
+    ])];
     evidence.nativeSource = sourceFiles.map(filename => {
       const bytes = fs.readFileSync(path.join(workspace, filename));
       const output = testInfo.outputPath('person-select-source', filename);
@@ -187,6 +214,58 @@ test('native person selector persists a real member, recovers an exact request f
     let retainedMembers: string | undefined;
     let changedAssignee = false;
     let primaryFailure: unknown;
+    let physicalColumns: any;
+    let mysqlBinding: any;
+    const physicalSnapshot = (role: 'readonly' | 'nonmember' | 'crossorg') => {
+      if (process.env.PLM_CURRENT_PERSON_SELECT_READONLY_SQL !== '1') {
+        return { status: 'NOT_RUN_NO_DOCKER', physicalDatabaseRead: false };
+      }
+      const inspect = spawnSync('docker', ['inspect', 'mysql'], { encoding: 'utf8', timeout: 10_000 });
+      assert.equal(inspect.status, 0);
+      const mysql = JSON.parse(inspect.stdout)[0];
+      assert.equal(mysql.State.Status, 'running');
+      const binding = { id: mysql.Id, image: mysql.Image, startedAt: mysql.State.StartedAt,
+        restartCount: mysql.RestartCount };
+      mysqlBinding ??= binding;
+      assert.deepEqual(binding, mysqlBinding);
+      const query = (sql: string) => {
+        const result = spawnSync('docker', ['exec', '-i', mysql.Id, 'sh', '-c',
+          'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --protocol=TCP -h127.0.0.1 -uroot --default-character-set=utf8mb4 --batch --raw --skip-column-names'],
+        { input: sql, encoding: 'utf8', timeout: 15_000, maxBuffer: 16 * 1024 * 1024 });
+        assert.equal(result.status, 0);
+        return result.stdout.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+      };
+      if (!physicalColumns) {
+        const metadata = query(`START TRANSACTION READ ONLY;
+SELECT JSON_OBJECT('table',LOWER(TABLE_NAME),'column',COLUMN_NAME) FROM INFORMATION_SCHEMA.COLUMNS
+WHERE (TABLE_SCHEMA='plm' AND LOWER(TABLE_NAME) IN ('idea','version','recent','sequence_generator'))
+OR (TABLE_SCHEMA='a_lab01_3f9ebc219' AND LOWER(TABLE_NAME)='internal_message')
+ORDER BY TABLE_SCHEMA,TABLE_NAME,ORDINAL_POSITION;
+COMMIT;\n`);
+        physicalColumns = {};
+        for (const entry of metadata) (physicalColumns[entry.table] ??= []).push(entry.column);
+      }
+      const sql = personSelectEffectSql(scope, credentials[role].personId!, physicalColumns);
+      const rows = query(sql);
+      assert.ok(rows.length < 10000, 'Physical snapshots must remain inside the owned bounded scope');
+      const tables = Object.fromEntries(Object.keys(physicalColumns).map(table => {
+        const matching = rows.filter(row => row.table === table).map(row => row.row);
+        return [table, { rows: matching.length, sha256: personSelectSnapshot(matching) }];
+      }));
+      return { status: 'PASS_READ_ONLY', physicalDatabaseRead: true,
+        mysql: binding, sqlSha256: digest(sql), columnSha256: personSelectSnapshot(physicalColumns),
+        tables, sqlWriteCount: 0 };
+    };
+    const observeViewLogic = async (session: ProductSession, role: string) => {
+      const cdp = await session.context.newCDPSession(session.page);
+      cdp.on('Runtime.consoleAPICalled', event => {
+        const text = event.args.map(argument => argument.value ?? argument.description ?? '').join(' ');
+        if (!/viewLogicInitializationParameter|指定部件对象|specified widget object not found/i.test(text)) return;
+        evidence.viewLogicDiagnostics.push({ role, type: event.type, text, timestamp: event.timestamp,
+          stackTrace: event.stackTrace ?? null, source: 'cdp-runtime-console-no-evaluation' });
+      });
+      await cdp.send('Runtime.enable');
+    };
     const receiverRows = async (role: Role) => pageDocumentationNotifications(requests.get(role)!, identities.get(role));
     const snapshotEffects = async () => {
       const versions = await pagePersonSelectRows(requests.get('admin')!, '/versions/fetch_default',
@@ -212,6 +291,7 @@ test('native person selector persists a real member, recovers an exact request f
           { businessEventMode: 'observe' });
         sessions.push(session);
         byRole.set(role, session);
+        await observeViewLogic(session, role);
         identities.set(role, await session.identity());
         requests.set(role, nativeRequest(session, evidence, role));
         evidence.roleAccounts[role] = { usernameSha256: digest(credentials[role].username),
@@ -299,11 +379,11 @@ test('native person selector persists a real member, recovers an exact request f
       assert.equal(first.status(), 200);
       const firstRows = await first.json();
       assert.ok(Array.isArray(firstRows) && firstRows.length > 0);
-      const target = firstRows.find((member: any) => member.user_id !== (original.assignee_id ?? null)
-        && roles.some(role => credentials[role].userId === member.user_id)
-        && firstRows.filter((item: any) => item.name === member.name).length === 1);
-      assert.ok(target?.user_id && target.name, 'Another real visible configured member is required');
-      assert.ok(members.some((member: any) => member.user_id === target.user_id && member.name === target.name));
+      const target = choosePersonSelectAssignee(firstRows, members, scope.actorIds,
+        original.assignee_id, roles.map(role => credentials[role].userId).filter(Boolean));
+      evidence.stages.notificationTarget = { source: 'real-visible-product-member',
+        targetUserId: target.user_id, actingUserIds: scope.actorIds, selfAssignment: false,
+        sourceGate: 'assignee_onchange:Default.ASSIGNEE_ID!=Default.update_man' };
       await assertPickerLayout(page, 'initial-nonempty', evidence);
       const searchMember = pickerOn(page).getByPlaceholder(english ? 'Search' : '搜索', { exact: true });
       const observedSearch = page.waitForResponse(response => matchesEditor(response.request(), productId, target.name));
@@ -405,6 +485,7 @@ test('native person selector persists a real member, recovers an exact request f
       const fresh = await loginProductSession(browser, credentials.ordinary, evidence, language, testInfo,
         { businessEventMode: 'observe' });
       sessions.push(fresh);
+      await observeViewLogic(fresh, 'ordinary-fresh');
       await fresh.page.goto(actualDeepLink, { waitUntil: 'domcontentloaded' });
       await expect(editorOn(fresh.page)).toContainText(target.name);
       const freshRead = await nativeRequest(fresh, evidence, 'ordinary-fresh')('GET',
@@ -453,27 +534,51 @@ test('native person selector persists a real member, recovers an exact request f
       evidence.stages.browserPluginBinding = { status: 'PASS', actualBrowserLegacyAndCss: true,
         preflightFourFileReadback: true };
       const targetRole = roles.find(role => credentials[role].userId === target.user_id)!;
-      const targetMessages = await receiverRows(targetRole);
+      let targetMessages: any[] = [];
+      await expect.poll(async () => {
+        targetMessages = await receiverRows(targetRole);
+        return targetMessages.filter((item: any) =>
+          item.message_type === 'idea_assignee' && item.content?.includes(marker)).length;
+      }, { timeout: 20_000, intervals: [250, 500, 1000] }).toBe(1);
       const ownedAssigneeMessages = targetMessages.filter((item: any) =>
         item.message_type === 'idea_assignee' && item.content?.includes(marker));
-      if (ownedAssigneeMessages.length) {
-        evidence.stages.assigneeNotification = {
-          status: 'OBSERVED', messageDeliveryAcceptance: false,
-          count: ownedAssigneeMessages.length,
-        };
-      } else {
-        evidence.stages.assigneeNotification = {
-          status: 'NO-OWNED-MESSAGE-OBSERVED', messageDeliveryAcceptance: false,
-          count: 0,
-        };
+      for (const message of ownedAssigneeMessages) {
+        validatePersonSelectNotification(message, scope, identities.get(targetRole), templates,
+          productNotificationText(message.content));
       }
+      const freshReceiver = await loginProductSession(browser, credentials[targetRole], evidence, language, testInfo,
+        { businessEventMode: 'observe' });
+      sessions.push(freshReceiver);
+      await observeViewLogic(freshReceiver, `${targetRole}-fresh-receiver`);
+      assert.deepEqual(await freshReceiver.identity(), identities.get(targetRole));
+      const messageRead = await nativeRequest(freshReceiver, evidence, `${targetRole}-fresh-receiver`)('GET',
+        `/extension/internal_messages/${ownedAssigneeMessages[0].id}`);
+      assert.equal(messageRead.status, 200);
+      validatePersonSelectNotification(messageRead.value, scope, identities.get(targetRole), templates,
+        productNotificationText(messageRead.value.content));
+      assert.deepEqual(documentationNotificationSnapshot([messageRead.value]),
+        documentationNotificationSnapshot(ownedAssigneeMessages));
+      evidence.stages.assigneeNotification = {
+        status: 'PASS-EXACT-OWNED-NONSELF-ASSIGNMENT-NOTIFICATION', messageDeliveryAcceptance: true,
+        count: ownedAssigneeMessages.length, receiverRole: targetRole, freshNormalLoginReadback: true,
+        ids: ownedAssigneeMessages.map((item: any) => item.id), sourceTemplateAndLinksVerified: true,
+      };
+      evidence.notificationTemplateSource.actualMessageOutputVerified = true;
       for (const role of ['readonly', 'nonmember', 'crossorg'] as const) {
         const baseline = await snapshotEffects();
         const before = await requests.get('ordinary')!('GET', `/products/${productId}/ideas/${scope.ideaId}`);
+        const physicalBefore = physicalSnapshot(role);
         const denied = await requests.get(role)!('PUT', `/products/${productId}/ideas/${scope.ideaId}`,
           { id: scope.ideaId, product_id: productId, assignee_id: original.assignee_id ?? null,
             assignee_name: original.assignee_name ?? null });
         assert.ok([403, 404].includes(denied.status));
+        const physicalAfter = physicalSnapshot(role);
+        let physicalSideEffectsUnchanged = false;
+        if (physicalBefore.status === 'PASS_READ_ONLY' && physicalAfter.status === 'PASS_READ_ONLY') {
+          assert.deepEqual(physicalAfter, physicalBefore,
+            'Denied writes must not change any row in the owned physical effect scope');
+          physicalSideEffectsUnchanged = true;
+        }
         const after = await requests.get('ordinary')!('GET', `/products/${productId}/ideas/${scope.ideaId}`);
         assert.deepEqual(personSelectIdeaProjection(after.value), personSelectIdeaProjection(before.value));
         const effects = await snapshotEffects();
@@ -485,10 +590,16 @@ test('native person selector persists a real member, recovers an exact request f
           visibleVersionsAndMessagesUnchanged: true,
           recentReadPathChanged: JSON.stringify(effects.actors.map(actor => actor.recent)) !==
             JSON.stringify(baseline.actors.map(actor => actor.recent)),
+          physicalBefore, physicalAfter, physicalSideEffectsUnchanged,
           physicalDatabaseTotalsClaimed: false });
       }
-      evidence.stages.refusals = { status: 'PASS', roles: ['readonly', 'nonmember', 'crossorg'],
-        nativePaginatedEffectsUnchanged: true, physicalDatabaseTotalsClaimed: false };
+      const physicalEffectsPassed = evidence.refusalSnapshots.every((row: any) => row.physicalSideEffectsUnchanged);
+      evidence.stages.refusals = { status: physicalEffectsPassed ? 'PASS_READ_ONLY_EFFECT_SCOPE' : 'PARTIAL_VISIBLE_ONLY',
+        roles: ['readonly', 'nonmember', 'crossorg'],
+        visibleVersionsAndMessagesUnchanged: true,
+        physicalSideEffectsUnchanged: physicalEffectsPassed,
+        physicalEffectStatus: process.env.PLM_CURRENT_PERSON_SELECT_READONLY_SQL === '1' ? 'PASS_READ_ONLY' : 'NOT_RUN_NO_DOCKER',
+        recentVisibleReadbackClaimedStable: false, physicalDatabaseTotalsClaimed: false, sqlWriteCount: 0 };
       await page.screenshot({ path: testInfo.outputPath('person-select-native-readback.png'), fullPage: true });
       evidence.stages.nativeScenario = { status: 'PASS', cell: testInfo.project.name };
     } catch (error) {
@@ -561,10 +672,6 @@ test('native person selector persists a real member, recovers an exact request f
             const absent = await admin('GET', `/products/${productId}/ideas/${scope.ideaId}`);
             assert.equal(absent.status, 404);
           }
-          const templates = Object.fromEntries(JSON.parse(fs.readFileSync(path.join(workspace,
-            'plm/model/PSSYSTEM.json'), 'utf8')).getAllPSSysMsgTempls
-            .filter((row: any) => ['idea_assignee', 'idea_assignee_onchange', 'idea_assignee_cancel'].includes(row.codeName))
-            .map((row: any) => [row.codeName, { ...row, expectedEvent: undefined }]));
           for (let round = 0; round < 3; round += 1) {
             for (const role of roles) {
               if (!requests.has(role) || !notificationBaselines.has(role)) continue;
@@ -581,7 +688,6 @@ test('native person selector persists a real member, recovers an exact request f
                 for (const row of owned) {
                   assert.ok(!originalIds.has(row.id));
                   try {
-                    templates[row.message_type].expectedEvent = productNotificationText(row.content).event;
                     validatePersonSelectNotification(row, scope, identities.get(role), templates,
                       productNotificationText(row.content));
                     const current = await requests.get(role)!('GET', `/extension/internal_messages/${row.id}`);
@@ -683,9 +789,33 @@ test('native person selector persists a real member, recovers an exact request f
       evidence.unexpectedConsoleErrors = raw.unexpectedConsole;
       evidence.unexpectedFailedRequests = raw.unexpectedFailed;
       evidence.finishedAt = new Date().toISOString();
+      let strictLoadedProof: any;
+      if (strictRuntimeCandidate) {
+        try {
+          strictLoadedProof = assertPersonSelectStrictRuntimeLoaded(
+            strictRuntimeCandidate, evidence.resourceBindings, productEntry);
+        } catch (error) {
+          evidence.captureErrors.push(`strict runtime binding: ${(error as Error).message}`);
+          primaryFailure ??= error;
+        }
+      }
+      evidence.viewLogicGate = { diagnosticsCount: evidence.viewLogicDiagnostics.length,
+        status: evidence.viewLogicDiagnostics.length ? 'UNRESOLVED_MISSING_CONTROL' : 'NO_CDP_DIAGNOSTIC_OBSERVED',
+        loadedStrictErrorRuntimeVerified: Boolean(strictLoadedProof),
+        debugSuppressionMayHideMissingControls: !strictLoadedProof,
+        lifecycleClaimedAccepted: false, strictLoadedProof: strictLoadedProof ?? null };
+      fs.writeFileSync(testInfo.outputPath('view-logic-diagnostics.private.json'),
+        `${JSON.stringify({ contract: 'person-select-view-logic-console-diagnostics-v1',
+          source: 'Runtime.consoleAPICalled', rows: evidence.viewLogicDiagnostics,
+          controllerInjected: false, evaluated: false }, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
       const rawPass = [evidence.unexpectedConsoleErrors, evidence.pageErrors, evidence.unexpectedFailedRequests,
-        evidence.httpErrors, evidence.captureErrors].every(rows => rows.length === 0);
+        evidence.httpErrors, evidence.captureErrors, evidence.viewLogicDiagnostics].every(rows => rows.length === 0);
+      evidence.viewLogicGate.lifecycleClaimedAccepted = Boolean(strictLoadedProof)
+        && rawPass && evidence.stages.nativeScenario?.status === 'PASS';
+      if (evidence.viewLogicGate.lifecycleClaimedAccepted) evidence.viewLogicGate.status = 'PASS-STRICT-LIFECYCLE-CELL';
       evidence.status = !primaryFailure && rawPass && evidence.cleanup.status === 'PASS'
+        && evidence.stages.refusals?.status === 'PASS_READ_ONLY_EFFECT_SCOPE'
+        && evidence.viewLogicGate.lifecycleClaimedAccepted
         && evidence.stages.nativeScenario?.status === 'PASS' ? 'PASS-NATIVE-PERSON-SELECT-CELL' : 'FAILED';
       journal('finished-native-person-select');
       fs.writeFileSync(testInfo.outputPath('person-select-evidence.private.json'),
