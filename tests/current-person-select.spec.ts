@@ -624,6 +624,7 @@ COMMIT;\n`);
       const ordinary = requests.get('ordinary');
       const admin = requests.get('admin');
       let notificationCleanupFailure: unknown;
+      const retainedOwnedNotificationIds = new Set<string>();
       try {
         for (const session of sessions) {
           try { await session.quiet(); }
@@ -732,6 +733,7 @@ COMMIT;\n`);
           for (const role of roles) {
             if (requests.has(role)) {
               const delayed = (await receiverRows(role)).filter((row: any) => row.content?.includes(marker));
+              delayed.forEach((row: any) => retainedOwnedNotificationIds.add(row.id));
               evidence.notificationSnapshots.push({ role, round: 'delayed-readback',
                 retainedUnverifiedCount: delayed.length, messageDeliveryAcceptance: false });
             }
@@ -750,10 +752,14 @@ COMMIT;\n`);
               left.id.localeCompare(right.id))), retainedMembers);
           }
           if (notificationCleanupFailure) throw notificationCleanupFailure;
-          evidence.cleanup = { status: 'PASS', ideaId: scope.ideaId ?? null, createdIdeaRowsRemoved: own.length,
+          evidence.cleanup = { status: retainedOwnedNotificationIds.size
+            ? 'PARTIAL_RETAINED_UNVERIFIED_NOTIFICATIONS' : 'PASS',
+            ideaId: scope.ideaId ?? null, createdIdeaRowsRemoved: own.length,
             normalArchivedDeletedMarkerRows: 0, exactKeyed404: Boolean(scope.ideaId),
             restoredBeforeRemove: changedAssignee ? evidence.stages.restoreBeforeRemove?.status === 'PASS' : null,
             unrelatedNotificationRowsPreserved: true, retainedProductPreserved: true,
+            retainedUnverifiedNotificationIds: [...retainedOwnedNotificationIds].sort(),
+            ideaCleanupStatus: 'PASS', completeNotificationCleanup: retainedOwnedNotificationIds.size === 0,
             source: 'finally-exact-owned-native-cleanup', physicalDatabaseTotalsClaimed: false };
         } else evidence.cleanup = { status: 'NO-CREATE-ATTEMPT', ownBusinessWrites: false };
       } catch (error) {

@@ -359,6 +359,8 @@ test('native spec compiles without invoking a browser and never injects a contro
   assert.ok(finallyBody?.includes("admin('DELETE'"));
   assert.ok(finallyBody?.includes('validatePersonSelectIdea(current.value, scope)'));
   assert.ok(finallyBody?.includes('normalArchivedDeletedMarkerRows: 0'));
+  assert.ok(finallyBody?.includes('PARTIAL_RETAINED_UNVERIFIED_NOTIFICATIONS'));
+  assert.ok(finallyBody?.includes('retainedUnverifiedNotificationIds'));
   assert.ok(source.includes("businessEventMode: 'observe'"));
   assert.ok(source.includes("cdp.on('Runtime.consoleAPICalled'"));
   assert.ok(source.includes("cdp.send('Runtime.enable')"));
