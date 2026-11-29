@@ -67,6 +67,13 @@ test('native open DTO APIs use independent owned fixtures, preserve serializatio
       fillLogic: model('PSMODULES/Base/PSDATAENTITIES/view_theme_setting/PSDELOGICS/fill_search_conds.json'),
     });
     const credentials = loadProductCredentials();
+    const readonlyPath = path.join(path.dirname(fixturePath), 'readonly.credentials.private.json');
+    const readonlyCredentials = readPersonSelectPrivateJson(readonlyPath);
+    const readonlySha256 = digest(fs.readFileSync(readonlyPath));
+    assert.notEqual(credentials.username, readonlyCredentials.username);
+    const readonlyActorIds = [readonlyCredentials.userId, readonlyCredentials.personId]
+      .filter((value: unknown): value is string => typeof value === 'string' && value.length > 0);
+    assert.ok(readonlyActorIds.length > 0, 'The existing readonly fixture must identify its real receiver');
     const marker = `DQ-${randomUUID()}`;
     const unicode = `${marker} 中文🙂 e\u0301 ' " \\\nSecond line`;
     const scope: any = {
@@ -159,6 +166,11 @@ test('native open DTO APIs use independent owned fixtures, preserve serializatio
       await verifyRuntimeAssets('three-asset-serving-before');
       identity = await session.identity();
       scope.actorIds = [identity.srfuserid, identity.srfpersonid].filter(Boolean);
+      assert.ok(scope.actorIds.every((value: string) => !readonlyActorIds.includes(value)),
+        'The admin API actor must be distinct from the readonly notification cleanup receiver');
+      evidence.receiverIsolation = { status: 'PASS', readonlyFixture: readonlyPath,
+        readonlyFixtureSha256: readonlySha256, currentActorDisjointFromReadonlyReceiver: true,
+        rawActorIdentifiersIncluded: false };
       productBefore = await session.request('GET', `/products/${productId}`);
       assert.equal(productBefore.id, productId);
       membersBefore = await pagePersonSelectRows(request, `/products/${productId}/product_members/fetch_default`);
@@ -359,6 +371,7 @@ test('native open DTO APIs use independent owned fixtures, preserve serializatio
           assert.equal(digest(fs.readFileSync(path.join(workspace, source.path))), source.sha256);
         }
         assert.equal(digest(fs.readFileSync(fixturePath)), fixtureSha256);
+        assert.equal(digest(fs.readFileSync(readonlyPath)), readonlySha256);
         evidence.runtimeAfter = runtimeWitness();
         evidence.runtimeComparison = assertProductRuntimeUnchanged(evidence.runtimeBefore, evidence.runtimeAfter);
       } catch (error) { evidence.captureErrors.push(String(error)); primaryFailure ??= error; }

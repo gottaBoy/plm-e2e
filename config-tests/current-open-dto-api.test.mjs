@@ -77,7 +77,8 @@ test('independent native DTO scenario keeps exact finally cleanup and has no run
   for (const fragment of ['loginProductSession', 'normal-ui-owned-score-idea-create', 'theme_model',
     'search_conds: conditions', 'diagnostic_null: null', 'finally', 'validateOpenDtoOwnedTheme',
     'validateOpenDtoOwnedIdea', 'before-exact-owned-score-idea-remove', 'before-exact-owned-personal-theme-remove',
-    'Unplanned owned notifications must be retained for source review', 'assertDocumentationInputsUnchanged']) {
+    'Unplanned owned notifications must be retained for source review', 'assertDocumentationInputsUnchanged',
+    'currentActorDisjointFromReadonlyReceiver', 'readonlyActorIds.includes(value)']) {
     assert.ok(source.includes(fragment));
   }
   assert.equal(/force:\s*true|\.route\(|\.fulfill\(|\.evaluate\(|spawnSync|execFileSync|UPDATE\s+|INSERT\s+|docker\s+/.test(source), false);
